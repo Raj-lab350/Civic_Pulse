@@ -1,0 +1,207 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated CivicPulse user profile with PII isolated to owner and admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["citizen", "worker", "admin"] },
+        "departmentId": { "type": "string", "maxLength": 64 },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi"] },
+        "phone": { "type": "string", "maxLength": 20 },
+        "ward": { "type": "string", "maxLength": 80 },
+        "disabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted server/bootstrapped administrator authorization document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "WorkerRoster": {
+      "title": "WorkerRoster",
+      "description": "Operational municipal field worker entry without private PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "departmentId", "active", "createdAt", "updatedAt"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Municipal department responsible for civic infrastructure categories.",
+      "type": "object",
+      "properties": {
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "slaHours": { "type": "number" }
+      },
+      "required": ["departmentId", "name", "description", "slaHours"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Full civic grievance record with private reporter details, AI analysis, and workflow state.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "citizenId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "citizenName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contactPhone": { "type": "string", "maxLength": 20 },
+        "title": { "type": "string", "minLength": 5, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["garbage", "pothole", "water_leakage", "streetlight", "drainage", "traffic_infrastructure", "public_property_damage", "other"] },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi"] },
+        "location": { "type": "object" },
+        "imagePath": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "maxLength": 1200 },
+        "afterImagePath": { "type": "string", "maxLength": 500 },
+        "afterImageUrl": { "type": "string", "maxLength": 1200 },
+        "aiAnalysis": { "type": "object" },
+        "priority": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "priorityScore": { "type": "number" },
+        "priorityReasons": { "type": "array" },
+        "status": { "type": "string", "enum": ["submitted", "assigned", "in_progress", "completion_requested", "resolved", "disputed", "rejected_spam"] },
+        "citizenVerification": { "type": "string", "enum": ["pending", "confirmed", "disputed"] },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "assignedWorkerId": { "type": "string", "maxLength": 128 },
+        "assignedWorkerName": { "type": "string", "maxLength": 80 },
+        "resolutionNotes": { "type": "string", "maxLength": 1000 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "disputeReason": { "type": "string", "maxLength": 500 },
+        "isDemo": { "type": "boolean" },
+        "assignedAt": { "type": "string", "format": "date-time" },
+        "targetResolutionAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "citizenId", "citizenName", "title", "description", "category", "preferredLanguage", "location", "priority", "priorityScore", "priorityReasons", "status", "citizenVerification", "departmentId", "assignedWorkerId", "isDemo", "createdAt", "updatedAt"]
+    },
+    "PublicComplaint": {
+      "title": "PublicComplaint",
+      "description": "Sanitized public projection of civic complaints for map & transparency metrics with zero PII.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 5, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["garbage", "pothole", "water_leakage", "streetlight", "drainage", "traffic_infrastructure", "public_property_damage", "other"] },
+        "status": { "type": "string", "enum": ["submitted", "assigned", "in_progress", "completion_requested", "resolved", "disputed", "rejected_spam"] },
+        "priority": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "priorityScore": { "type": "number" },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ward": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "areaLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "isDemo": { "type": "boolean" },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "title", "category", "status", "priority", "priorityScore", "departmentId", "ward", "areaLabel", "lat", "lng", "isDemo", "createdAt", "updatedAt"]
+    },
+    "ComplaintEvent": {
+      "title": "ComplaintEvent",
+      "description": "Immutable audit trail event under a complaint document.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorRole": { "type": "string", "enum": ["citizen", "worker", "admin"] },
+        "eventType": { "type": "string", "enum": ["created", "assigned", "work_started", "completion_submitted", "resolved", "disputed", "confirmed", "priority_overridden", "department_reassigned", "rejected_spam", "demo_seeded"] },
+        "previousValue": { "type": "string", "maxLength": 200 },
+        "newValue": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "isDemo": { "type": "boolean" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "complaintId", "actorId", "actorRole", "eventType", "previousValue", "newValue", "notes", "isDemo", "timestamp"]
+    },
+    "ComplaintFollow": {
+      "title": "ComplaintFollow",
+      "description": "Citizen follow subscription for an existing civic complaint.",
+      "type": "object",
+      "properties": {
+        "followId": { "type": "string", "minLength": 3, "maxLength": 260 },
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followId", "complaintId", "followerId", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Role-scoped persistent in-app notification.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "complaintId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "type": { "type": "string", "enum": ["info", "warning", "critical", "success"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "recipientId", "title", "message", "type", "read", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles containing PII, readable only by owner or administrator."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Administrator authorization roster."
+    },
+    "/workers/{uid}": {
+      "schema": { "$ref": "#/entities/WorkerRoster" },
+      "description": "Municipal field worker operational roster."
+    },
+    "/departments/{departmentId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Public catalog of municipal departments."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Private full complaint records access-controlled by citizen owner, assigned worker, and administrators."
+    },
+    "/complaints/{complaintId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/ComplaintEvent" },
+      "description": "Immutable audit trail subcollection for complaint lifecycle actions."
+    },
+    "/publicComplaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/PublicComplaint" },
+      "description": "Sanitized public projection for city map and transparency statistics without PII."
+    },
+    "/complaintFollowers/{followId}": {
+      "schema": { "$ref": "#/entities/ComplaintFollow" },
+      "description": "Citizen subscriptions to follow existing nearby civic complaints."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Persistent user-scoped and admin-scoped notifications."
+    }
+  }
+}

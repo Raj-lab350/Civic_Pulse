@@ -1,0 +1,11 @@
+{
+  "name": "CivicPulse",
+  "description": "AI-powered smart city management and citizen grievance resolution platform for Bhopal, connecting citizens, municipal administrators, and field workers.",
+  "requestFramePermissions": [
+    "geolocation",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

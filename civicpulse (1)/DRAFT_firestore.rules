@@ -1,0 +1,583 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Primitives & Helpers ──────────────────────────────────────────
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isNotDisabled() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        !('disabled' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.disabled == false;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true && isNotDisabled();
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'rajbohare7116@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isWorker() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/workers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.active == true;
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'garbage',
+        'pothole',
+        'water_leakage',
+        'streetlight',
+        'drainage',
+        'traffic_infrastructure',
+        'public_property_damage',
+        'other'
+      ];
+    }
+
+    function isValidPriority(p) {
+      return p in ['critical', 'high', 'medium', 'low'];
+    }
+
+    function isValidStatus(s) {
+      return s in [
+        'submitted',
+        'assigned',
+        'in_progress',
+        'completion_requested',
+        'resolved',
+        'disputed',
+        'rejected_spam'
+      ];
+    }
+
+    // ── Entity Validation Blueprints ──────────────────────────────────
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'role', 'departmentId',
+          'preferredLanguage', 'phone', 'ward', 'disabled', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role in ['citizen', 'worker', 'admin'] &&
+        data.preferredLanguage in ['en', 'hi'] &&
+        (!('departmentId' in data) || (data.departmentId is string && data.departmentId.size() <= 64)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+        (!('ward' in data) || (data.ward is string && data.ward.size() <= 80)) &&
+        (!('disabled' in data) || data.disabled is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWorkerRoster(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'departmentId', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'departmentId', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.departmentId is string && data.departmentId.size() >= 1 && data.departmentId.size() <= 64 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDepartment(data) {
+      return data.keys().hasAll(['departmentId', 'name', 'description', 'slaHours']) &&
+        data.keys().hasOnly(['departmentId', 'name', 'description', 'slaHours']) &&
+        isValidId(data.departmentId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+        data.slaHours is number && data.slaHours >= 1 && data.slaHours <= 720;
+    }
+
+    function isValidLocation(loc) {
+      return loc is map &&
+        loc.keys().hasAll(['lat', 'lng', 'address', 'ward']) &&
+        loc.keys().hasOnly(['lat', 'lng', 'address', 'ward']) &&
+        loc.lat is number && loc.lat >= -90 && loc.lat <= 90 &&
+        loc.lng is number && loc.lng >= -180 && loc.lng <= 180 &&
+        loc.address is string && loc.address.size() >= 2 && loc.address.size() <= 200 &&
+        loc.ward is string && loc.ward.size() >= 1 && loc.ward.size() <= 80;
+    }
+
+    function isValidAiAnalysis(ai) {
+      return ai is map &&
+        ai.keys().hasAll([
+          'detectedCategory', 'shortDescription', 'estimatedSeverity',
+          'confidenceScore', 'suggestedDepartment', 'recommendedAction'
+        ]) &&
+        ai.keys().hasOnly([
+          'detectedCategory', 'shortDescription', 'estimatedSeverity',
+          'confidenceScore', 'suggestedDepartment', 'recommendedAction', 'analyzedAt'
+        ]) &&
+        ai.detectedCategory is string && ai.detectedCategory.size() >= 1 && ai.detectedCategory.size() <= 64 &&
+        ai.shortDescription is string && ai.shortDescription.size() >= 1 && ai.shortDescription.size() <= 400 &&
+        isValidPriority(ai.estimatedSeverity) &&
+        ai.confidenceScore is number && ai.confidenceScore >= 0 && ai.confidenceScore <= 1 &&
+        ai.suggestedDepartment is string && ai.suggestedDepartment.size() >= 1 && ai.suggestedDepartment.size() <= 100 &&
+        ai.recommendedAction is string && ai.recommendedAction.size() >= 1 && ai.recommendedAction.size() <= 300 &&
+        (!('analyzedAt' in ai) || (ai.analyzedAt is string && ai.analyzedAt.size() <= 64));
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll([
+          'complaintId', 'citizenId', 'citizenName', 'title', 'description',
+          'category', 'preferredLanguage', 'location', 'priority', 'priorityScore',
+          'priorityReasons', 'status', 'citizenVerification', 'departmentId',
+          'assignedWorkerId', 'isDemo', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'complaintId', 'citizenId', 'citizenName', 'contactPhone', 'title',
+          'description', 'category', 'preferredLanguage', 'location', 'imagePath',
+          'imageUrl', 'afterImagePath', 'afterImageUrl', 'aiAnalysis', 'priority',
+          'priorityScore', 'priorityReasons', 'status', 'citizenVerification',
+          'departmentId', 'assignedWorkerId', 'assignedWorkerName', 'resolutionNotes',
+          'rejectionReason', 'disputeReason', 'isDemo', 'assignedAt',
+          'targetResolutionAt', 'resolvedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.complaintId) &&
+        isValidId(data.citizenId) &&
+        data.citizenName is string && data.citizenName.size() >= 1 && data.citizenName.size() <= 80 &&
+        (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 20)) &&
+        data.title is string && data.title.size() >= 5 && data.title.size() <= 140 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 2000 &&
+        isValidCategory(data.category) &&
+        data.preferredLanguage in ['en', 'hi'] &&
+        isValidLocation(data.location) &&
+        (!('imagePath' in data) || (data.imagePath is string && data.imagePath.size() <= 500)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1200)) &&
+        (!('afterImagePath' in data) || (data.afterImagePath is string && data.afterImagePath.size() <= 500)) &&
+        (!('afterImageUrl' in data) || (data.afterImageUrl is string && data.afterImageUrl.size() <= 1200)) &&
+        (!('aiAnalysis' in data) || isValidAiAnalysis(data.aiAnalysis)) &&
+        isValidPriority(data.priority) &&
+        data.priorityScore is number && data.priorityScore >= 0 && data.priorityScore <= 100 &&
+        data.priorityReasons is list && data.priorityReasons.size() >= 1 && data.priorityReasons.size() <= 8 &&
+        data.priorityReasons[0] is string && data.priorityReasons[0].size() <= 200 &&
+        isValidStatus(data.status) &&
+        data.citizenVerification in ['pending', 'confirmed', 'disputed'] &&
+        data.departmentId is string && data.departmentId.size() >= 1 && data.departmentId.size() <= 64 &&
+        data.assignedWorkerId is string && data.assignedWorkerId.size() <= 128 &&
+        (!('assignedWorkerName' in data) || (data.assignedWorkerName is string && data.assignedWorkerName.size() <= 80)) &&
+        (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 1000)) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500)) &&
+        (!('disputeReason' in data) || (data.disputeReason is string && data.disputeReason.size() <= 500)) &&
+        data.isDemo is bool &&
+        (!('assignedAt' in data) || data.assignedAt is timestamp) &&
+        (!('targetResolutionAt' in data) || data.targetResolutionAt is timestamp) &&
+        (!('resolvedAt' in data) || data.resolvedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicComplaint(data) {
+      return data.keys().hasAll([
+          'complaintId', 'title', 'category', 'status', 'priority', 'priorityScore',
+          'departmentId', 'ward', 'areaLabel', 'lat', 'lng', 'isDemo',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'complaintId', 'title', 'category', 'status', 'priority', 'priorityScore',
+          'departmentId', 'ward', 'areaLabel', 'lat', 'lng', 'isDemo',
+          'resolvedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.complaintId) &&
+        data.title is string && data.title.size() >= 5 && data.title.size() <= 140 &&
+        isValidCategory(data.category) &&
+        isValidStatus(data.status) &&
+        isValidPriority(data.priority) &&
+        data.priorityScore is number && data.priorityScore >= 0 && data.priorityScore <= 100 &&
+        data.departmentId is string && data.departmentId.size() >= 1 && data.departmentId.size() <= 64 &&
+        data.ward is string && data.ward.size() >= 1 && data.ward.size() <= 80 &&
+        data.areaLabel is string && data.areaLabel.size() >= 1 && data.areaLabel.size() <= 120 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.isDemo is bool &&
+        (!('resolvedAt' in data) || data.resolvedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComplaintEvent(data) {
+      return data.keys().hasAll([
+          'eventId', 'complaintId', 'actorId', 'actorRole', 'eventType',
+          'previousValue', 'newValue', 'notes', 'isDemo', 'timestamp'
+        ]) &&
+        data.keys().hasOnly([
+          'eventId', 'complaintId', 'actorId', 'actorRole', 'eventType',
+          'previousValue', 'newValue', 'notes', 'isDemo', 'timestamp'
+        ]) &&
+        isValidId(data.eventId) &&
+        isValidId(data.complaintId) &&
+        isValidId(data.actorId) &&
+        data.actorRole in ['citizen', 'worker', 'admin'] &&
+        data.eventType in [
+          'created', 'assigned', 'work_started', 'completion_submitted',
+          'resolved', 'disputed', 'confirmed', 'priority_overridden',
+          'department_reassigned', 'rejected_spam', 'demo_seeded'
+        ] &&
+        data.previousValue is string && data.previousValue.size() <= 200 &&
+        data.newValue is string && data.newValue.size() <= 200 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.isDemo is bool &&
+        data.timestamp is timestamp;
+    }
+
+    function isValidComplaintFollow(data) {
+      return data.keys().hasAll(['followId', 'complaintId', 'followerId', 'createdAt']) &&
+        data.keys().hasOnly(['followId', 'complaintId', 'followerId', 'createdAt']) &&
+        data.followId is string && data.followId.size() >= 3 && data.followId.size() <= 260 &&
+        isValidId(data.complaintId) &&
+        isValidId(data.followerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['notificationId', 'recipientId', 'title', 'message', 'type', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['notificationId', 'recipientId', 'complaintId', 'title', 'message', 'type', 'read', 'createdAt']) &&
+        isValidId(data.notificationId) &&
+        data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128 &&
+        (!('complaintId' in data) || isValidId(data.complaintId)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+        data.type in ['info', 'warning', 'critical', 'success'] &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // ── Collection Rules ──────────────────────────────────────────────
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(uid) && incoming().role == 'citizen' && !('disabled' in incoming()) && !('departmentId' in incoming()))
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'departmentId', 'disabled', 'displayName', 'updatedAt'])
+          ) ||
+          (
+            isOwner(uid) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'phone', 'ward', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(uid) &&
+        isValidAdminGrant(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && uid != request.auth.uid;
+    }
+
+    match /workers/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(uid) &&
+        isValidWorkerRoster(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(uid) &&
+        isValidWorkerRoster(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    match /departments/{departmentId} {
+      allow get: if isValidId(departmentId);
+      allow list: if true;
+      allow create, update: if isAdmin() &&
+        isValidId(departmentId) &&
+        isValidDepartment(incoming()) &&
+        incoming().departmentId == departmentId;
+      allow delete: if isAdmin() && isValidId(departmentId);
+    }
+
+    match /complaints/{complaintId} {
+      allow get: if isValidId(complaintId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().citizenId == request.auth.uid || existing().assignedWorkerId == request.auth.uid))
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() &&
+        (resource.data.citizenId == request.auth.uid || resource.data.assignedWorkerId == request.auth.uid)
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(complaintId) &&
+        isValidComplaint(incoming()) &&
+        incoming().complaintId == complaintId &&
+        incoming().citizenId == request.auth.uid &&
+        incoming().citizenVerification in ['pending', 'confirmed'] &&
+        incoming().assignedWorkerId == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().isDemo == false && incoming().status == 'submitted' && incoming().citizenVerification == 'pending') ||
+          (incoming().isDemo == true && isAdmin())
+        ) &&
+        existsAfter(/databases/$(database)/documents/publicComplaints/$(complaintId));
+
+      allow update: if isVerifiedUser() &&
+        isValidId(complaintId) &&
+        isValidComplaint(incoming()) &&
+        incoming().complaintId == existing().complaintId &&
+        incoming().citizenId == existing().citizenId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().isDemo == existing().isDemo &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'priority', 'priorityScore', 'priorityReasons', 'status',
+              'departmentId', 'assignedWorkerId', 'assignedWorkerName',
+              'assignedAt', 'targetResolutionAt', 'resolvedAt',
+              'rejectionReason', 'resolutionNotes', 'updatedAt'
+            ])
+          ) ||
+          (
+            isWorker() &&
+            existing().assignedWorkerId == request.auth.uid &&
+            (
+              (
+                existing().status == 'assigned' &&
+                incoming().status == 'in_progress' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              ) ||
+              (
+                existing().status in ['assigned', 'in_progress'] &&
+                incoming().status == 'completion_requested' &&
+                'afterImagePath' in incoming() &&
+                incoming().afterImagePath.size() > 0 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'afterImagePath', 'afterImageUrl', 'resolutionNotes', 'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          (
+            existing().citizenId == request.auth.uid &&
+            existing().status == 'resolved' &&
+            (
+              (
+                incoming().status == 'resolved' &&
+                incoming().citizenVerification == 'confirmed' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['citizenVerification', 'updatedAt'])
+              ) ||
+              (
+                incoming().status == 'disputed' &&
+                incoming().citizenVerification == 'disputed' &&
+                'disputeReason' in incoming() &&
+                incoming().disputeReason.size() >= 5 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'citizenVerification', 'disputeReason', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(complaintId) && existing().isDemo == true;
+
+      // Pillar 1: Master Gate subcollection for immutable audit history
+      match /events/{eventId} {
+        allow get: if isValidId(complaintId) && isValidId(eventId) && (
+          isAdmin() ||
+          (isSignedIn() && (
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid ||
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedWorkerId == request.auth.uid
+          ))
+        );
+        allow list: if isValidId(complaintId) && (
+          isAdmin() ||
+          (isSignedIn() && (
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid ||
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedWorkerId == request.auth.uid
+          ))
+        );
+        allow create: if isVerifiedUser() &&
+          isValidId(complaintId) &&
+          isValidId(eventId) &&
+          isValidComplaintEvent(incoming()) &&
+          incoming().eventId == eventId &&
+          incoming().complaintId == complaintId &&
+          incoming().actorId == request.auth.uid &&
+          incoming().timestamp == request.time &&
+          (
+            isAdmin() ||
+            (
+              existsAfter(/databases/$(database)/documents/complaints/$(complaintId)) &&
+              getAfter(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid
+            ) ||
+            (
+              exists(/databases/$(database)/documents/complaints/$(complaintId)) &&
+              (
+                get(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid ||
+                (isWorker() && get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedWorkerId == request.auth.uid)
+              )
+            )
+          );
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(complaintId) && isValidId(eventId) && existing().isDemo == true;
+      }
+    }
+
+    match /publicComplaints/{complaintId} {
+      allow get: if isValidId(complaintId);
+      allow list: if true;
+      allow create: if isVerifiedUser() &&
+        isValidId(complaintId) &&
+        isValidPublicComplaint(incoming()) &&
+        incoming().complaintId == complaintId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().isDemo == false || isAdmin()) &&
+        existsAfter(/databases/$(database)/documents/complaints/$(complaintId)) &&
+        getAfter(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(complaintId) &&
+        isValidPublicComplaint(incoming()) &&
+        incoming().complaintId == existing().complaintId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().isDemo == existing().isDemo &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'priority', 'priorityScore', 'departmentId', 'resolvedAt', 'updatedAt'
+        ]) &&
+        (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/complaints/$(complaintId)) &&
+            (
+              get(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid ||
+              (isWorker() && get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedWorkerId == request.auth.uid)
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(complaintId) && existing().isDemo == true;
+    }
+
+    match /complaintFollowers/{followId} {
+      allow get: if isValidId(followId) && (
+        isAdmin() || (isSignedIn() && existing().followerId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.followerId == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(followId) &&
+        isValidComplaintFollow(incoming()) &&
+        incoming().followId == followId &&
+        incoming().followerId == request.auth.uid &&
+        followId == incoming().complaintId + '_' + request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/publicComplaints/$(incoming().complaintId));
+      allow update: if false;
+      allow delete: if isValidId(followId) && (
+        isAdmin() || (isSignedIn() && existing().followerId == request.auth.uid)
+      );
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (
+        (isAdmin() && existing().recipientId == 'admins') ||
+        (isSignedIn() && existing().recipientId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid ||
+        (isAdmin() && resource.data.recipientId == 'admins')
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().notificationId == notificationId &&
+        incoming().read == false &&
+        incoming().createdAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().recipientId == request.auth.uid ||
+          incoming().recipientId == 'admins'
+        );
+      allow update: if isSignedIn() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        (
+          existing().recipientId == request.auth.uid ||
+          (isAdmin() && existing().recipientId == 'admins')
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && (
+        isAdmin() || (isSignedIn() && existing().recipientId == request.auth.uid)
+      );
+    }
+  }
+}

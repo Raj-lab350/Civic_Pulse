@@ -1,0 +1,39 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidImage() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    // Citizen complaint "before" photographs (strict owner read/write)
+    match /complaints/{citizenId}/{complaintId}/{fileName} {
+      allow read: if isSignedIn() && request.auth.uid == citizenId;
+      allow write: if isSignedIn() &&
+        request.auth.uid == citizenId &&
+        isValidImage() &&
+        fileName.matches('^[a-zA-Z0-9_.-]+\\.(jpg|jpeg|png|webp)$');
+    }
+
+    // Field worker "after" resolution photographs (strict worker read/write)
+    match /resolutions/{workerId}/{complaintId}/{fileName} {
+      allow read: if isSignedIn() && request.auth.uid == workerId;
+      allow write: if isSignedIn() &&
+        request.auth.uid == workerId &&
+        isValidImage() &&
+        fileName.matches('^[a-zA-Z0-9_.-]+\\.(jpg|jpeg|png|webp)$');
+    }
+  }
+}
